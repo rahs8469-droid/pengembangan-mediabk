@@ -861,26 +861,23 @@
                                 <i class="fa-regular fa-copy mr-1"></i> Salin Kode
                             </button>
                         </div>
-                        <pre id="gas-sample-code" class="text-[11px] bg-purple-950 text-purple-100 p-3.5 rounded-xl overflow-x-auto leading-relaxed">function doPost(e) {
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+                        <pre id="gas-sample-code" class="text-[11px] bg-purple-950 text-purple-100 p-3.5 rounded-xl overflow-x-auto leading-relaxed">const SHEET_NAME = 'Hasil_Tes_Minat';
+const HEADERS = ['ID', 'Waktu', 'Nama_Siswa', 'Kelas', 'Asal_Sekolah', 'Jenis_Kelamin', 'Minat_Dominan_1', 'Minat_Dominan_2', 'Minat_Dominan_3', 'Service', 'Business_Contact', 'Organization', 'Technology', 'Outdoors', 'Science', 'General_Culture', 'Arts_Entertainment', 'Rekomendasi_Jurusan'];
+
+function doPost(e) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName(SHEET_NAME) || ss.insertSheet(SHEET_NAME);
+  if (sheet.getLastRow() === 0) sheet.appendRow(HEADERS);
   var data = JSON.parse(e.postData.contents);
-  if (sheet.getLastRow() === 0) {
-    sheet.appendRow(["ID", "Waktu", "Nama", "Kelas", "Sekolah", "Gender", "Top1", "Top2", "Top3", "Service", "Business", "Organization", "Technology", "Outdoors", "Science", "GeneralCulture", "Arts"]);
-  }
+  var s = data.scores || {};
   sheet.appendRow([
-    data.id, data.timestamp, data.name, data.studentClass, data.school, data.gender,
+    data.id, data.waktu, data.nama, data.kelas, data.sekolah, data.gender,
     data.top3[0], data.top3[1], data.top3[2],
-    data.scores.Service.avg, data.scores.BusinessContact.avg, data.scores.Organization.avg,
-    data.scores.Technology.avg, data.scores.Outdoors.avg, data.scores.Science.avg,
-    data.scores.GeneralCulture.avg, data.scores.Arts.avg
+    s.Service, s['Business Contact'], s.Organization, s.Technology,
+    s.Outdoors, s.Science, s['General Culture'], s['Arts and Entertainment'],
+    data.rekomendasi
   ]);
   return ContentService.createTextOutput(JSON.stringify({status: "success"})).setMimeType(ContentService.MimeType.JSON);
-}
-
-function doGet(e) {
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
-  var rows = sheet.getDataRange().getValues();
-  return ContentService.createTextOutput(JSON.stringify({status: "success", rows: rows})).setMimeType(ContentService.MimeType.JSON);
 }</pre>
                     </div>
                 </div>
@@ -1122,12 +1119,19 @@ function doGet(e) {
         /**
          * 3. STATE APLIKASI & PENYIMPANAN LOCALSTORAGE
          */
+        const DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbzvmEDCL5K60TwnuCu29h-_cU7gmZIUNeHX2SV8o0bMcMylceMjvbJ1k8HW2xtqgAs0/exec';
+
         const STORAGE_KEYS = {
             RESULTS: 'anne_roe_results_v1',
             DRAFT_QUIZ: 'anne_roe_draft_v1',
             GAS_URL: 'anne_roe_gas_url_v1',
             ADMIN_AUTH: 'anne_roe_admin_auth_v1'
         };
+
+        function getActiveGasUrl() {
+            const customUrl = localStorage.getItem(STORAGE_KEYS.GAS_URL);
+            return (customUrl && customUrl.trim() !== '') ? customUrl.trim() : DEFAULT_GAS_URL;
+        }
 
         let appState = {
             currentView: 'beranda',
@@ -1148,6 +1152,12 @@ function doGet(e) {
             updateNetworkStatus();
             updatePendingSyncBadge();
 
+            // Pastikan URL GAS default terpasang jika belum ada override di localStorage
+            if (!localStorage.getItem(STORAGE_KEYS.GAS_URL)) {
+                localStorage.setItem(STORAGE_KEYS.GAS_URL, DEFAULT_GAS_URL);
+            }
+            document.getElementById('gas-endpoint-input').value = getActiveGasUrl();
+
             // Listener perubahan koneksi internet (Hybrid Offline/Online Mode)
             window.addEventListener('online', () => {
                 updateNetworkStatus();
@@ -1167,10 +1177,9 @@ function doGet(e) {
                 loadAdminDashboard();
             }
 
-            // Load URL GAS tersimpan
-            const savedGasUrl = localStorage.getItem(STORAGE_KEYS.GAS_URL);
-            if (savedGasUrl) {
-                document.getElementById('gas-endpoint-input').value = savedGasUrl;
+            // Sinkronkan antrean tertunda saat aplikasi pertama kali dibuka jika online
+            if (navigator.onLine) {
+                syncAllPendingData(false);
             }
         });
 
@@ -1508,6 +1517,11 @@ function doGet(e) {
                 day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit'
             });
 
+            // Susun ringkasan rekomendasi jurusan dari 3 dimensi tertinggi
+            const recommendedMajorsText = scoring.top3
+                .map(t => `${t.shortName}: ${OCCUPATIONS_DATA[t.key].majors.join(', ')}`)
+                .join(' | ');
+
             const resultRecord = {
                 id: 'RES-' + Date.now(),
                 timestamp: formattedDate,
@@ -1519,6 +1533,7 @@ function doGet(e) {
                 scores: scoring.byCategory,
                 ranked: scoring.ranked,
                 top3: scoring.top3.map(t => t.shortName),
+                rekomendasi: recommendedMajorsText,
                 synced: false
             };
 
@@ -1653,35 +1668,22 @@ function doGet(e) {
                                 stepSize: 1,
                                 backdropColor: 'transparent',
                                 color: '#64587c',
-                                font: { size: 10, weight: 'bold' }
+                                font: { size: 10, weight: '600' }
                             },
                             grid: {
-                                color: 'rgba(124, 58, 237, 0.18)',
-                                circular: false // Membentuk poligon oktagon tegas (8 sisi)
+                                color: 'rgba(124, 58, 237, 0.18)'
                             },
                             angleLines: {
                                 color: 'rgba(124, 58, 237, 0.22)'
                             },
                             pointLabels: {
                                 color: '#2e2442',
-                                font: {
-                                    family: "'Plus Jakarta Sans', sans-serif",
-                                    size: 11,
-                                    weight: '700'
-                                }
+                                font: { size: 11, weight: '700', family: "'Plus Jakarta Sans', sans-serif" }
                             }
                         }
                     },
                     plugins: {
-                        legend: { display: false },
-                        tooltip: {
-                            backgroundColor: '#2e2442',
-                            titleFont: { size: 12, weight: 'bold' },
-                            bodyFont: { size: 12 },
-                            callbacks: {
-                                label: (context) => `Indeks Rata-Rata: ${context.raw} / 4.00`
-                            }
-                        }
+                        legend: { display: false }
                     }
                 }
             });
@@ -1695,11 +1697,11 @@ function doGet(e) {
         }
 
         /**
-         * 10. EKSPOR KARTU HASIL KE PNG, PDF, DAN SHARE
+         * 10. EKSPOR KARTU HASIL (PNG / PDF) & BAGIKAN
          */
         async function exportResultPNG() {
             const captureEl = document.getElementById('result-card-capture');
-            showToast('Menyiapkan gambar kartu hasil...', 'info');
+            showToast('Menyiapkan gambar kartu hasil (PNG)...', 'info');
             try {
                 const canvas = await html2canvas(captureEl, {
                     scale: 2,
@@ -1711,7 +1713,7 @@ function doGet(e) {
                 link.download = `Hasil_Minat_AnneRoe_${safeName}.png`;
                 link.href = canvas.toDataURL('image/png');
                 link.click();
-                showToast('Kartu hasil berhasil diunduh dalam format PNG!', 'success');
+                showToast('Kartu hasil berhasil diunduh sebagai PNG!', 'success');
             } catch (err) {
                 console.error(err);
                 showToast('Gagal mengekspor gambar PNG.', 'error');
@@ -1758,7 +1760,6 @@ function doGet(e) {
                     text: shareText
                 }).catch(() => {});
             } else {
-                // Fallback salin ke clipboard menggunakan document.execCommand('copy')
                 const tempInput = document.createElement('textarea');
                 tempInput.value = shareText;
                 document.body.appendChild(tempInput);
@@ -1808,8 +1809,32 @@ function doGet(e) {
             }
         }
 
+        function buildGasPayload(record) {
+            const s = record.scores || {};
+            return {
+                id: record.id,
+                waktu: record.timestamp,
+                nama: record.name,
+                kelas: record.studentClass,
+                sekolah: record.school,
+                gender: record.gender,
+                top3: record.top3 || [],
+                scores: {
+                    'Service': Number(s.Service?.avg ?? s.Service ?? 0),
+                    'Business Contact': Number(s.BusinessContact?.avg ?? s['Business Contact'] ?? 0),
+                    'Organization': Number(s.Organization?.avg ?? s.Organization ?? 0),
+                    'Technology': Number(s.Technology?.avg ?? s.Technology ?? 0),
+                    'Outdoors': Number(s.Outdoors?.avg ?? s.Outdoors ?? 0),
+                    'Science': Number(s.Science?.avg ?? s.Science ?? 0),
+                    'General Culture': Number(s.GeneralCulture?.avg ?? s['General Culture'] ?? 0),
+                    'Arts and Entertainment': Number(s.Arts?.avg ?? s['Arts and Entertainment'] ?? 0)
+                },
+                rekomendasi: record.rekomendasi || ''
+            };
+        }
+
         async function syncAllPendingData(manualTrigger = false) {
-            const gasUrl = localStorage.getItem(STORAGE_KEYS.GAS_URL);
+            const gasUrl = getActiveGasUrl();
             const results = getStoredResults();
             const pendingItems = results.filter(r => !r.synced);
 
@@ -1837,11 +1862,12 @@ function doGet(e) {
             let syncedCount = 0;
             for (const item of pendingItems) {
                 try {
+                    const payload = buildGasPayload(item);
                     await fetch(gasUrl, {
                         method: 'POST',
                         mode: 'no-cors',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(item)
+                        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                        body: JSON.stringify(payload)
                     });
                     item.synced = true;
                     syncedCount++;
@@ -1857,7 +1883,7 @@ function doGet(e) {
             }
 
             if (syncedCount > 0) {
-                showToast(`${syncedCount} data hasil tes berhasil disinkronkan ke Google Sheets!`, 'success');
+                showToast(`${syncedCount} data hasil tes berhasil terkirim ke Google Sheets!`, 'success');
             }
         }
 
@@ -2003,26 +2029,98 @@ function doGet(e) {
         }
 
         function saveGasEndpoint() {
-            const url = document.getElementById('gas-endpoint-input').value.trim();
-            localStorage.setItem(STORAGE_KEYS.GAS_URL, url);
+            const inputVal = document.getElementById('gas-endpoint-input').value.trim();
+            const finalUrl = inputVal || DEFAULT_GAS_URL;
+            localStorage.setItem(STORAGE_KEYS.GAS_URL, finalUrl);
+            document.getElementById('gas-endpoint-input').value = finalUrl;
             showToast('URL Endpoint Google Apps Script berhasil disimpan!', 'success');
         }
 
         async function fetchFromGoogleSheets() {
-            const gasUrl = localStorage.getItem(STORAGE_KEYS.GAS_URL);
+            const gasUrl = getActiveGasUrl();
             if (!gasUrl) {
                 showToast('Masukkan dan simpan URL Google Apps Script terlebih dahulu.', 'warning');
                 return;
             }
-            showToast('Mengambil data dari Google Sheets...', 'info');
+            if (!navigator.onLine) {
+                showToast('Perangkat sedang offline. Tidak dapat menarik data dari Google Sheets.', 'warning');
+                return;
+            }
+
+            showToast('Menarik data rekapitulasi dari Google Sheets...', 'info');
             try {
-                const res = await fetch(gasUrl);
+                const res = await fetch(gasUrl, { method: 'GET' });
                 const json = await res.json();
-                if (json.status === 'success' && Array.isArray(json.rows)) {
-                    showToast(`Berhasil terhubung! Ditemukan ${Math.max(0, json.rows.length - 1)} baris data di Google Sheets.`, 'success');
+
+                if (json.status === 'success' && Array.isArray(json.data)) {
+                    const localResults = getStoredResults();
+                    const existingIds = new Set(localResults.map(r => r.id));
+                    let importedCount = 0;
+
+                    json.data.forEach(row => {
+                        const rowId = String(row.id || '').trim();
+                        if (!rowId || existingIds.has(rowId)) return;
+
+                        const sObj = row.scores || {};
+                        const catMap = {
+                            Service: Number(sObj['Service'] || 0),
+                            BusinessContact: Number(sObj['Business Contact'] || 0),
+                            Organization: Number(sObj['Organization'] || 0),
+                            Technology: Number(sObj['Technology'] || 0),
+                            Outdoors: Number(sObj['Outdoors'] || 0),
+                            Science: Number(sObj['Science'] || 0),
+                            GeneralCulture: Number(sObj['General Culture'] || 0),
+                            Arts: Number(sObj['Arts and Entertainment'] || 0)
+                        };
+
+                        const scoresDetailed = {};
+                        Object.keys(OCCUPATIONS_DATA).forEach(k => {
+                            const avgVal = catMap[k] || 0;
+                            scoresDetailed[k] = {
+                                key: k,
+                                name: OCCUPATIONS_DATA[k].name,
+                                shortName: OCCUPATIONS_DATA[k].shortName,
+                                rawSum: Math.round(avgVal * 4),
+                                itemCount: 4,
+                                maxPossible: 16,
+                                avg: avgVal,
+                                percentage: Math.round((avgVal / 4) * 100)
+                            };
+                        });
+
+                        const rankedList = Object.values(scoresDetailed).sort((a, b) => b.avg - a.avg);
+                        const top3List = (Array.isArray(row.top3) && row.top3.length > 0)
+                            ? row.top3
+                            : rankedList.slice(0, 3).map(x => x.shortName);
+
+                        localResults.push({
+                            id: rowId,
+                            timestamp: row.waktu || '-',
+                            isoDate: new Date().toISOString(),
+                            name: row.nama || 'Siswa',
+                            studentClass: row.kelas || '-',
+                            school: row.sekolah || '-',
+                            gender: row.gender || '-',
+                            scores: scoresDetailed,
+                            ranked: rankedList,
+                            top3: top3List,
+                            rekomendasi: row.rekomendasi || '',
+                            synced: true
+                        });
+                        existingIds.add(rowId);
+                        importedCount++;
+                    });
+
+                    localStorage.setItem(STORAGE_KEYS.RESULTS, JSON.stringify(localResults));
+                    updatePendingSyncBadge();
+                    loadAdminDashboard();
+                    showToast(`Sinkronisasi selesai! ${importedCount} data baru ditarik dari Google Sheets (Total di Sheet: ${json.total}).`, 'success');
+                } else {
+                    showToast('Format respons Google Sheets tidak sesuai.', 'warning');
                 }
             } catch (err) {
-                showToast('Gagal mengambil data dari endpoint. Periksa izin akses Web App (Anyone).', 'error');
+                console.error(err);
+                showToast('Gagal mengambil data dari endpoint. Pastikan deployment Web App disetel ke "Anyone".', 'error');
             }
         }
 
